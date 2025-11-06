@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>WebRTC Node Demo</title>
+  </head>
+  <body>
+    <h2>WebRTC with Node.js</h2>
+    <video id="localVideo" autoplay muted></video>
+    <video id="remoteVideo" autoplay></video>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+      const socket = io();
+      let localStream, peerConnection;
+      const config = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
+      const localVideo = document.getElementById("localVideo");
+      const remoteVideo = document.getElementById("remoteVideo");
+
+      async function init() {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: true,
+        });
+        localVideo.srcObject = localStream;
+
+        peerConnection = new RTCPeerConnection(config);
+
+        // Add local tracks
+        localStream
+          .getTracks()
+          .forEach((track) => peerConnection.addTrack(track, localStream));
+
+        // Remote stream
+        peerConnection.ontrack = (event) => {
+          remoteVideo.srcObject = event.streams[0];
+        };
+
+        // ICE candidates
+        peerConnection.onicecandidate = (event) => {
+          if (event.candidate) {
+            socket.emit("ice-candidate", {
+              candidate: event.candidate,
+              target: otherUserId,
+            });
+          }
+        };
+      }
+
+      let otherUserId = null;
+
+      // Listen for offer
+      socket.on("offer", async (data) => {
+        otherUserId = data.from;
+        await peerConnection.setRemoteDescription(
+          new RTCSessionDescription(data.sdp)
+        );
+        const answer = await peerConnection.createAnswer();
+        await peerConnection.setLocalDescription(answer);
+        socket.emit("answer", { sdp: answer, target: otherUserId });
+      });
+
+      // Listen for answer
+      socket.on("answer", async (data) => {
+        await peerConnection.setRemoteDescription(
+          new RTCSessionDescription(data.sdp)
+        );
+      });
+
+      // Listen for ICE candidate
+      socket.on("ice-candidate", async (data) => {
+        try {
+          await peerConnection.addIceCandidate(data.candidate);
+        } catch (e) {
+          console.error("Error adding received ice candidate", e);
+        }
+      });
+
+      // Start connection manually
+      async function callUser(targetId) {
+        otherUserId = targetId;
+        const offer = await peerConnection.createOffer();
+        await peerConnection.setLocalDescription(offer);
+        socket.emit("offer", { sdp: offer, target: otherUserId });
+      }
+
+      init();
+    </script>
+  </body>
+</html>
